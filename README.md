@@ -9,6 +9,7 @@ A switch at the top of the page chooses which model makes the prediction: the AN
 |---|---|
 | `app.py` | The Streamlit app (user interface + prediction) |
 | `image_preprocessing.py` | Set 2's `preprocess_user_image()`: turns any image into the 28 × 28 MNIST format |
+| `photo_cleanup.py` | Cleans up uploaded photos first: evens out lighting and shadows, removes ruled lines and specks, thickens thin pen strokes |
 | `model/ann_mnist_model.keras` | Set 3's trained ANN (97.80% validation accuracy) |
 | `model/cnn_mnist_model.keras` | Set 4's trained CNN (99.52% validation accuracy) |
 | `requirements.txt` | Python packages Streamlit Cloud installs |

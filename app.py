@@ -3,7 +3,8 @@
 Run locally:   streamlit run app.py
 The user can draw a digit or upload a picture of one; the app prepares the
 image with Set 2's preprocess_user_image() and asks the chosen model
-(Set 3's ANN or Set 4's CNN) which digit it is.
+(Set 3's ANN or Set 4's CNN) which digit it is. Uploaded photos are first
+cleaned up by photo_cleanup.clean_photo() (lighting, ruled lines, thin pen).
 """
 
 from pathlib import Path
@@ -15,6 +16,7 @@ from PIL import Image, ImageOps
 from streamlit_drawable_canvas import st_canvas
 
 from image_preprocessing import preprocess_user_image
+from photo_cleanup import clean_photo
 
 # ---------------------------------------------------------------- settings
 MODEL_DIR = Path(__file__).parent / "model"
@@ -87,7 +89,7 @@ with st.sidebar:
         "- Switch between the ANN and the CNN above the tabs to compare them\n"
         "- Draw **one** digit, large and centred\n"
         "- Use the bin icon above the canvas to clear it\n"
-        "- For photos: dark ink on light paper, cropped close to the digit"
+        "- For photos: one digit in dark ink; lined paper and shadows are fine"
     )
 
 model_path = MODEL_DIR / info["file"]
@@ -163,4 +165,6 @@ with upload_tab:
             except Exception:
                 st.error("That file could not be opened as an image.")
     with right:
+        if image is not None:
+            image = clean_photo(image)          # even out lighting, drop ruled lines, thicken thin pen
         show_prediction(image, "Upload a picture of a digit to see the prediction.")
