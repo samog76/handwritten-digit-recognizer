@@ -2,11 +2,10 @@
 
 Run locally:   streamlit run app.py
 The user can draw a digit or upload a picture of one; the app prepares the
-image with Set 2's preprocess_user_image() and asks the trained model
-which digit it is.
+image with Set 2's preprocess_user_image() and asks the chosen model
+(Set 3's ANN or Set 4's CNN) which digit it is.
 """
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -18,11 +17,23 @@ from streamlit_drawable_canvas import st_canvas
 from image_preprocessing import preprocess_user_image
 
 # ---------------------------------------------------------------- settings
-APP_DIR = Path(__file__).parent
-# The trained model from Section 3. Put the file in the model/ folder and set its name here.
-MODEL_PATH = Path(os.environ.get("DIGIT_MODEL_PATH", APP_DIR / "model" / "ann_mnist_model.keras"))
-MODEL_NAME = "Artificial Neural Network (ANN)"
-MODEL_ACCURACY = "97.80%"          # validation accuracy from Section 3's classification report
+MODEL_DIR = Path(__file__).parent / "model"
+# The two trained models the user can switch between. Accuracies are on the 8,400 validation images.
+MODELS = {
+    "ANN": {
+        "name": "Artificial Neural Network (ANN)",
+        "file": "ann_mnist_model.keras",
+        "accuracy": "97.80%",
+        "about": "3 dense layers (512, 256, 128) with dropout 0.3 · 567,434 parameters · Set 3",
+    },
+    "CNN": {
+        "name": "Convolutional Neural Network (CNN)",
+        "file": "cnn_mnist_model.keras",
+        "accuracy": "99.52%",
+        "about": "Deeper CNN trained with data augmentation · 871,978 parameters · Set 4",
+    },
+}
+DEFAULT_MODEL = "ANN"
 
 CANVAS_SIZE = 280                  # drawing area in pixels (10 x the 28 x 28 model input)
 LOW_CONFIDENCE = 0.60              # below this, warn that the model is unsure
@@ -31,19 +42,13 @@ LOW_CONFIDENCE = 0.60              # below this, warn that the model is unsure
 # ---------------------------------------------------------------- model
 @st.cache_resource(show_spinner="Loading the model...")
 def load_model(path):
-    """Load the model once and keep it in memory between interactions."""
-    path = Path(path)
-    if path.suffix in (".pkl", ".joblib"):            # scikit-learn model
-        import joblib
-        return joblib.load(path)
-    from tensorflow import keras                       # Keras model (.keras or .h5)
+    """Load a model once and keep it in memory between interactions."""
+    from tensorflow import keras
     return keras.models.load_model(path)
 
 
 def predict(model, image_28):
     """Return the 10 digit probabilities for one preprocessed image of shape (1, 28, 28, 1)."""
-    if hasattr(model, "predict_proba"):               # scikit-learn: flat 784 values
-        return model.predict_proba(image_28.reshape(1, -1))[0]
     input_rank = len(model.input_shape)
     x = image_28.reshape(1, -1) if input_rank == 2 else image_28   # ANN: (1, 784); CNN: (1, 28, 28, 1)
     return model.predict(x, verbose=0)[0]
@@ -52,27 +57,44 @@ def predict(model, image_28):
 # ---------------------------------------------------------------- page
 st.set_page_config(page_title="Handwritten Digit Recognizer", page_icon="✏️", layout="wide")
 
+st.title("✏️ Handwritten Digit Recognizer")
+st.caption("Group project · Section 6: Application")
+
+choice = st.segmented_control(
+    "Model",
+    options=list(MODELS),
+    format_func=lambda key: MODELS[key]["name"],
+    default=DEFAULT_MODEL,
+    required=True,                 # one model is always selected
+    key="model_choice",
+)
+info = MODELS[choice]
+
 with st.sidebar:
     st.header("About")
     st.write(
         "This app recognises a single handwritten digit (0–9). "
         "Draw one on the canvas or upload a picture of one, and the model will predict which digit it is."
     )
-    st.markdown(f"**Model:** {MODEL_NAME}  \n**Validation accuracy:** {MODEL_ACCURACY}  \n**Trained on:** MNIST (Kaggle)")
+    st.markdown(
+        f"**Model:** {info['name']}  \n"
+        f"**Validation accuracy:** {info['accuracy']}  \n"
+        f"**Trained on:** MNIST (Kaggle)"
+    )
+    st.caption(info["about"])
     st.subheader("Tips")
     st.markdown(
+        "- Switch between the ANN and the CNN above the tabs to compare them\n"
         "- Draw **one** digit, large and centred\n"
         "- Use the bin icon above the canvas to clear it\n"
         "- For photos: dark ink on light paper, cropped close to the digit"
     )
 
-st.title("✏️ Handwritten Digit Recognizer")
-st.caption("Group project · Section 6: Application")
-
-if not MODEL_PATH.exists():
-    st.error(f"Model file not found: `{MODEL_PATH.name}`. Put the trained model in the `model/` folder.")
+model_path = MODEL_DIR / info["file"]
+if not model_path.exists():
+    st.error(f"Model file not found: `{info['file']}`. Put the trained model in the `model/` folder.")
     st.stop()
-model = load_model(str(MODEL_PATH))
+model = load_model(str(model_path))
 
 
 def show_prediction(image, hint):
@@ -92,6 +114,7 @@ def show_prediction(image, hint):
     st.markdown(f"### This digit is **{digit}**")
     st.markdown(f"Confidence: **{confidence:.1%}**")
     st.progress(confidence)
+    st.caption(f"Predicted by the {choice}")
     if confidence < LOW_CONFIDENCE:
         st.warning("The model is not sure about this one. Try a larger, clearer digit.")
 

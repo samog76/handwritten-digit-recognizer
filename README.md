@@ -2,12 +2,15 @@
 
 Draw a digit or upload a picture of one, and the trained model says which digit it is, with a confidence score.
 
+A switch at the top of the page chooses which model makes the prediction: the ANN (default) or the CNN.
+
 ## Files
 | File | What it is |
 |---|---|
 | `app.py` | The Streamlit app (user interface + prediction) |
 | `image_preprocessing.py` | Set 2's `preprocess_user_image()`: turns any image into the 28 × 28 MNIST format |
-| `model/ann_mnist_model.keras` | The trained ANN from Section 3 |
+| `model/ann_mnist_model.keras` | Set 3's trained ANN (97.80% validation accuracy) |
+| `model/cnn_mnist_model.keras` | Set 4's trained CNN (99.52% validation accuracy) |
 | `requirements.txt` | Python packages Streamlit Cloud installs |
 
 ## Run on your own computer
