@@ -13,19 +13,29 @@ from scipy import ndimage
 
 WORK_SIZE = 400          # longest side, in pixels, the photo is resized to for cleaning
 MIN_INK = 0.20           # a photo with nothing darker than this (0 = paper, 1 = black) has no digit
-STRONG = 0.70            # strong ink: at least 70% as dark as the darkest ink
-WEAK = 0.45              # weak ink: at least 45% as dark, and touching strong ink
+STRONG = 0.60            # strong ink: at least 60% as dark as the darkest ink
+WEAK = 0.35              # weak ink: at least 35% as dark, and touching strong ink
+EDGE_PIECE = 0.35         # a piece touching the photo's edge must be this big (vs the digit) to stay
 STROKE_RATIO = 0.10      # MNIST strokes are about 10% of the digit's height
+MAX_COVERAGE = 0.43      # ink fills at most 43% of an MNIST digit's box (75th percentile)
+
+
+def _coverage(mask):
+    """Share of the digit's bounding box that is ink."""
+    rows, cols = np.where(mask)
+    return float(mask[rows.min():rows.max() + 1, cols.min():cols.max() + 1].mean())
 
 
 def clean_photo(image):
     """Return a clean black-on-white PIL image of the digit, or the original if no digit is found."""
     rgba = image.convert("RGBA")
     white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-    gray = Image.alpha_composite(white, rgba).convert("L")
-    scale = WORK_SIZE / max(gray.size)
-    gray = gray.resize((max(1, round(gray.width * scale)), max(1, round(gray.height * scale))), Image.BILINEAR)
-    pixels = np.asarray(gray, dtype=np.float32) / 255.0
+    rgb = Image.alpha_composite(white, rgba).convert("RGB")
+    scale = WORK_SIZE / max(rgb.size)
+    rgb = rgb.resize((max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale))), Image.BILINEAR)
+    # Brightness = the brightest colour channel. Coloured ruled lines (blue, purple, red) are
+    # bright in at least one channel, so they nearly vanish; grey or black ink stays dark.
+    pixels = np.asarray(rgb, dtype=np.float32).max(axis=2) / 255.0
 
     # Light digit on a near-black background (e.g. an MNIST image): flip it to dark on light.
     # The cut-off is low because photos of paper in poor light can be quite grey.
@@ -74,17 +84,28 @@ def clean_photo(image):
     for index, (other_area, o_top, o_bottom, o_left, o_right) in info.items():
         near = (o_bottom > top - reach and o_top < bottom + reach
                 and o_right > left - reach and o_left < right + reach)
-        if index != main and near and other_area >= 0.05 * area:
+        # A small mark entering from the edge of the photo is usually part of a neighbouring digit.
+        at_edge = o_top == 0 or o_left == 0 or o_bottom == height - 1 or o_right == width - 1
+        big_enough = other_area >= (EDGE_PIECE if at_edge else 0.05) * area
+        if index != main and near and big_enough:
             mask |= labels == index
     mask = ndimage.binary_closing(mask, iterations=2)       # join scribbled pen lines into one stroke
 
-    # 4. Thicken thin pen strokes to MNIST-like thickness.
+    # 4. Thicken thin pen strokes to MNIST-like thickness, but stop before loops fill in
+    #    (a 6 or a 5 written tall and narrow would otherwise become a solid blob).
     rows, cols = np.where(mask)
     digit_height = max(rows.max() - rows.min(), cols.max() - cols.min()) + 1
     edge = mask & ~ndimage.binary_erosion(mask)
     stroke = 2.0 * mask.sum() / max(edge.sum(), 1)            # rough average stroke width
     grow = int(round((STROKE_RATIO * digit_height - stroke) / 2))
     if grow > 0:
-        mask = ndimage.binary_dilation(mask, iterations=grow)
+        distance = ndimage.distance_transform_edt(~mask)      # how far each paper pixel is from ink
+        open_shape = _coverage(mask) < MAX_COVERAGE           # e.g. a plain "1" is already solid
+        while grow > 0:
+            thick = distance <= grow
+            if not open_shape or _coverage(thick) <= MAX_COVERAGE:
+                mask = thick
+                break
+            grow -= 1
 
     return Image.fromarray(np.where(mask, 0, 255).astype(np.uint8), mode="L")
