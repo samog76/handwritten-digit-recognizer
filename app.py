@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 from streamlit_drawable_canvas import st_canvas
 
 from image_preprocessing import preprocess_user_image
@@ -88,7 +88,7 @@ with st.sidebar:
     st.markdown(
         "- Switch between the ANN and the CNN above the tabs to compare them\n"
         "- Draw **one** digit, large and centred\n"
-        "- Use the bin icon above the canvas to clear it\n"
+        "- Use **Undo last stroke** or **Clear canvas** under the canvas to fix or redraw\n"
         "- For photos: one digit in dark ink; lined paper and shadows are fine"
     )
 
@@ -130,6 +130,59 @@ def show_prediction(image, hint):
         st.image(seen)
 
 
+# The canvas is redrawn from scratch (new key) to clear it or to undo the last stroke.
+# Large buttons under the canvas do this, because the canvas's own toolbar icons are
+# small and hard to tap on a phone.
+st.session_state.setdefault("canvas_version", 0)     # changes whenever the canvas is redrawn
+st.session_state.setdefault("canvas_start", None)    # strokes to start the redrawn canvas with
+st.session_state.setdefault("canvas_strokes", None)  # the drawing as it was on the last run
+
+
+def clear_canvas():
+    st.session_state.canvas_start = None
+    st.session_state.canvas_version += 1
+
+
+def undo_stroke():
+    drawing = st.session_state.canvas_strokes or {}
+    strokes = drawing.get("objects", [])
+    if strokes:
+        st.session_state.canvas_start = {**drawing, "objects": strokes[:-1]}
+        st.session_state.canvas_version += 1
+
+
+def strokes_to_image(drawing):
+    """Draw the canvas's freehand strokes onto a white image (black ink), like the canvas itself.
+
+    Used right after Undo: the redrawn canvas shows the remaining strokes but only sends
+    its picture back after the next stroke, so the app draws them itself meanwhile.
+    """
+    image = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (255, 255, 255, 255))
+    pen = ImageDraw.Draw(image)
+    for stroke in (drawing or {}).get("objects", []):
+        points = []
+        for command in stroke.get("path", []):
+            if command[0] == "Q" and points:              # quadratic curve: sample along it
+                (x0, y0), (cx, cy, x1, y1) = points[-1], command[1:5]
+                points += [((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1,
+                            (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1) for t in np.linspace(0.1, 1, 10)]
+            elif command[0] in ("M", "L"):
+                points.append(tuple(command[1:3]))
+        if not points:
+            continue
+        # Strokes are stored around their own centre; apply any move or resize made in edit mode.
+        xs, ys = [x for x, _ in points], [y for _, y in points]
+        centre_x, centre_y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        sx, sy = stroke.get("scaleX", 1), stroke.get("scaleY", 1)
+        points = [(stroke.get("left", centre_x) + (x - centre_x) * sx,
+                   stroke.get("top", centre_y) + (y - centre_y) * sy) for x, y in points]
+        width = stroke.get("strokeWidth", 20)
+        pen.line(points, fill=(0, 0, 0, 255), width=width, joint="curve")
+        for x, y in (points[0], points[-1]):                 # round ends, as on the canvas
+            pen.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=(0, 0, 0, 255))
+    return image
+
+
 draw_tab, upload_tab = st.tabs(["✏️ Draw a digit", "📁 Upload an image"])
 
 with draw_tab:
@@ -143,15 +196,27 @@ with draw_tab:
             width=CANVAS_SIZE,
             height=CANVAS_SIZE,
             drawing_mode="freedraw",
+            initial_drawing=st.session_state.canvas_start,
             return_image_data=True,      # send the drawing back as an RGBA image
-            key="canvas",
+            key=f"canvas_{st.session_state.canvas_version}",
         )
+        st.session_state.canvas_strokes = canvas.json_data
+        has_strokes = bool((canvas.json_data or {}).get("objects"))
+        undo_col, clear_col = st.columns(2)
+        undo_col.button("↩️ Undo last stroke", on_click=undo_stroke, disabled=not has_strokes, width="stretch")
+        clear_col.button("🗑️ Clear canvas", on_click=clear_canvas, disabled=not has_strokes,
+                         type="primary", width="stretch")
     data = canvas.image_data
     # Something counts as drawn when the canvas has dark pixels on it
     drawn = data is not None and (data[:, :, 3] > 0).any() and (data[:, :, :3] < 200).any()
+    if drawn:
+        drawing = Image.fromarray(data.astype("uint8"), "RGBA")
+    elif has_strokes:                                  # just after Undo: draw the remaining strokes
+        drawing = strokes_to_image(canvas.json_data)
+    else:
+        drawing = None
     with right:
-        show_prediction(Image.fromarray(data.astype("uint8"), "RGBA") if drawn else None,
-                        "Draw a digit on the canvas to see the prediction.")
+        show_prediction(drawing, "Draw a digit on the canvas to see the prediction.")
 
 with upload_tab:
     left, right = st.columns(2, gap="large")
